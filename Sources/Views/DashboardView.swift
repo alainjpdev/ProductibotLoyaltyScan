@@ -152,10 +152,20 @@ struct DashboardView: View {
     private var headerView: some View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(supabase.storeName ?? "Top Scan")
-                    .font(.system(size: 20, weight: .bold))
-                    .foregroundColor(.white)
-                    .lineLimit(1)
+                HStack(spacing: 8) {
+                    Text(supabase.storeName ?? "Top Scan")
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                    
+                    Text("v1.0.1")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(Color(white: 0.6))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color(white: 0.16))
+                        .clipShape(Capsule())
+                }
                 
                 HStack(spacing: 6) {
                     if let staff = supabase.staffName {

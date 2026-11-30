@@ -335,6 +335,21 @@ class SupabaseManager: ObservableObject {
                     .eq("id", value: coupon.id)
                     .execute()
                 
+                // Auto-asociar al cliente con la tienda para sumarlo a su base de clientes
+                struct StoreProfileAutoLink: Encodable, Sendable {
+                    let profile_id: String
+                    let store_id: String
+                    let visits: Int
+                }
+                _ = try? await client
+                    .from("store_profiles")
+                    .upsert(StoreProfileAutoLink(
+                        profile_id: coupon.profile_id,
+                        store_id: activeStoreId,
+                        visits: 0
+                    ), onConflict: "profile_id,store_id")
+                    .execute()
+                
                 // Registrar movimiento en el libro mayor
                 struct InsertTxPayload: Encodable, Sendable {
                     let store_id: String
