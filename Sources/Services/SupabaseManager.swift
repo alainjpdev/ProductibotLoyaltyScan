@@ -32,7 +32,7 @@ struct ScanProcessResult: Identifiable, Sendable {
 class SupabaseManager: ObservableObject {
     static let shared = SupabaseManager()
     
-    let client: SupabaseClient
+    private(set) var client: SupabaseClient
     @Published var isAuthenticated = false
     @Published var authErrorMessage: String?
     @Published var storeId: String?
@@ -42,9 +42,9 @@ class SupabaseManager: ObservableObject {
     @Published var staffName: String?
     @Published var staffRole: String?
     @Published var lastScanResult: ScanProcessResult?
-    
-    private init() {
-        self.client = SupabaseClient(
+
+    private static func makeClient() -> SupabaseClient {
+        SupabaseClient(
             supabaseURL: Configuration.supabaseURL,
             supabaseKey: Configuration.supabaseAnonKey,
             options: SupabaseClientOptions(
@@ -53,6 +53,15 @@ class SupabaseManager: ObservableObject {
                 )
             )
         )
+    }
+
+    private init() {
+        self.client = Self.makeClient()
+        Task {
+            if await Configuration.refreshRemoteConfig() {
+                self.client = Self.makeClient()
+            }
+        }
         Task {
             for await state in client.auth.authStateChanges {
                 let hasSession = state.session != nil
