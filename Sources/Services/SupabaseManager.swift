@@ -273,11 +273,40 @@ class SupabaseManager: ObservableObject {
                 let reward_description: String
                 let status: String
                 let expires_at: String?
+                let schedule_type: String?
+                let days_of_week: String?
+                let start_time: String?
+                let end_time: String?
+
+                enum CodingKeys: String, CodingKey {
+                    case id, profile_id, store_id, reward_description, status, expires_at
+                    case schedule_type, days_of_week, start_time, end_time
+                }
+
+                init(from decoder: Decoder) throws {
+                    let c = try decoder.container(keyedBy: CodingKeys.self)
+                    id = try c.decode(String.self, forKey: .id)
+                    profile_id = try c.decode(String.self, forKey: .profile_id)
+                    store_id = try c.decodeIfPresent(String.self, forKey: .store_id)
+                    reward_description = try c.decode(String.self, forKey: .reward_description)
+                    status = try c.decode(String.self, forKey: .status)
+                    expires_at = try c.decodeIfPresent(String.self, forKey: .expires_at)
+                    schedule_type = try c.decodeIfPresent(String.self, forKey: .schedule_type)
+                    start_time = try c.decodeIfPresent(String.self, forKey: .start_time)
+                    end_time = try c.decodeIfPresent(String.self, forKey: .end_time)
+                    if let str = try? c.decodeIfPresent(String.self, forKey: .days_of_week) {
+                        days_of_week = str
+                    } else if let arr = try? c.decodeIfPresent([String].self, forKey: .days_of_week) {
+                        days_of_week = arr.joined(separator: ",")
+                    } else {
+                        days_of_week = nil
+                    }
+                }
             }
             
             let coupons: [CouponRecord] = try await client
                 .from("coupons")
-                .select("id, profile_id, store_id, reward_description, status, expires_at")
+                .select("id, profile_id, store_id, reward_description, status, expires_at, schedule_type, days_of_week, start_time, end_time")
                 .eq("id", value: uuid)
                 .limit(1)
                 .execute()
@@ -308,14 +337,28 @@ class SupabaseManager: ObservableObject {
                     )
                 }
 
+                if coupon.status.lowercased() != "active" {
+                    return ScanProcessResult(
+                        type: .error,
+                        title: "Cupón No Vigente",
+                        subtitle: "Este cupón no está activo para canje (estado: \(coupon.status))."
+                    )
+                }
+
                 if let expStr = coupon.expires_at, !expStr.isEmpty {
-                    let iso = ISO8601DateFormatter()
-                    iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-                    let expDate = iso.date(from: expStr) ?? {
-                        let df = DateFormatter()
-                        df.dateFormat = "yyyy-MM-dd"
-                        return df.date(from: expStr)
-                    }()
+                    let isoFrac = ISO8601DateFormatter()
+                    isoFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+                    let isoPlain = ISO8601DateFormatter()
+                    isoPlain.formatOptions = [.withInternetDateTime]
+
+                    let expDate: Date? = isoFrac.date(from: expStr)
+                        ?? isoPlain.date(from: expStr)
+                        ?? {
+                            let df = DateFormatter()
+                            df.dateFormat = "yyyy-MM-dd"
+                            guard let d = df.date(from: String(expStr.prefix(10))) else { return nil }
+                            return Calendar.current.date(bySettingHour: 23, minute: 59, second: 59, of: d) ?? d
+                        }()
 
                     if let expDate = expDate, Date() > expDate {
                         let dfDisplay = DateFormatter()
@@ -327,6 +370,69 @@ class SupabaseManager: ObservableObject {
                             title: "Cupón Vencido",
                             subtitle: "Este cupón expiró el \(dateText) y no puede ser canjeado."
                         )
+                    }
+                }
+
+                // Validar días y horario de vigencia (schedule_type, days_of_week, start_time, end_time)
+                let cal = Calendar.current
+                let nowDate = Date()
+                let weekday = cal.component(.weekday, from: nowDate) // 1=Dom, 2=Lun, ..., 7=Sab
+
+                if let sched = coupon.schedule_type?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+                    if sched == "weekend_only" && weekday != 1 && weekday != 7 {
+                        return ScanProcessResult(
+                            type: .error,
+                            title: "Cupón No Vigente Hoy",
+                            subtitle: "Este cupón solo es válido los fines de semana (sábado y domingo)."
+                        )
+                    }
+                    if sched == "weekday_only" && (weekday == 1 || weekday == 7) {
+                        return ScanProcessResult(
+                            type: .error,
+                            title: "Cupón No Vigente Hoy",
+                            subtitle: "Este cupón solo es válido de lunes a viernes."
+                        )
+                    }
+                }
+
+                if let rawDaysStr = coupon.days_of_week, !rawDaysStr.isEmpty {
+                    let rawDays = rawDaysStr.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                    if !rawDays.isEmpty && rawDays.count < 7 {
+                        let dayNames = ["domingo", "lunes", "martes", "miercoles", "jueves", "viernes", "sabado"]
+                        let todayName = dayNames[weekday - 1]
+                        let normalizedDays = rawDays.map {
+                            $0.lowercased().folding(options: .diacriticInsensitive, locale: .current)
+                        }
+                        if !normalizedDays.contains(todayName) {
+                            return ScanProcessResult(
+                                type: .error,
+                                title: "Cupón No Vigente Hoy",
+                                subtitle: "Este cupón solo aplica los días: \(rawDays.joined(separator: ", "))."
+                            )
+                        }
+                    }
+                }
+
+                if let sStr = coupon.start_time, let eStr = coupon.end_time,
+                   !sStr.isEmpty, !eStr.isEmpty {
+                    let parseMin: (String) -> Int? = { str in
+                        let parts = str.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ":")
+                        guard parts.count >= 2, let h = Int(parts[0]), let m = Int(parts[1]),
+                              (0...23).contains(h), (0...59).contains(m) else { return nil }
+                        return h * 60 + m
+                    }
+                    if let startMin = parseMin(sStr), let endMin = parseMin(eStr) {
+                        let nowMin = cal.component(.hour, from: nowDate) * 60 + cal.component(.minute, from: nowDate)
+                        let isWithin = startMin <= endMin
+                            ? (nowMin >= startMin && nowMin <= endMin)
+                            : (nowMin >= startMin || nowMin <= endMin)
+                        if !isWithin {
+                            return ScanProcessResult(
+                                type: .error,
+                                title: "Cupón Fuera de Horario",
+                                subtitle: "Este cupón solo es válido de \(String(sStr.prefix(5))) a \(String(eStr.prefix(5)))."
+                            )
+                        }
                     }
                 }
                 
