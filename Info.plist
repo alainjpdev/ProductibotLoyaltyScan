@@ -30,7 +30,9 @@
 				<string>productibot-scan</string>
 				<string>com.wavesmanagement.ProductibotLoyaltyScan</string>
 			</array>
-		</dict>
+			<key>NSPhotoLibraryUsageDescription</key>
+	<string>Necesitamos acceso a tu galería para subir fotos o videos de las promociones de tu negocio en Top.</string>
+</dict>
 	</array>
 	<key>CFBundleVersion</key>
 	<string>24</string>
@@ -46,5 +48,7 @@
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Necesitamos acceso a tu galería para subir fotos o videos de las promociones de tu negocio en Top.</string>
 </dict>
 </plist>

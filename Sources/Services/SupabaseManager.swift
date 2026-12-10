@@ -640,3 +640,217 @@ class SupabaseManager: ObservableObject {
         return nil
     }
 }
+
+
+// MARK: - Promociones Top (Admin en Scan iOS)
+struct ScanPromotionTop: Identifiable, Codable, Sendable {
+    let id: String
+    let store_id: String
+    let title: String
+    let description: String?
+    let discount_type: String?
+    let discount_value: Double?
+    let original_price: Double?
+    let promo_price: Double?
+    let badge: String?
+    let terms: String?
+    let coupon_code: String?
+    let image_url: String?
+    let video_url: String?
+    let media_type: String?
+    let schedule_type: String?
+    let days_of_week: [String]?
+    let start_time: String?
+    let end_time: String?
+    let valid_until: String?
+    let is_active: Bool?
+    let created_at: String?
+}
+
+struct CreateScanPromotionPayload: Encodable, Sendable {
+    let store_id: String
+    let title: String
+    let description: String?
+    let discount_type: String
+    let original_price: Double?
+    let promo_price: Double?
+    let badge: String?
+    let terms: String
+    let coupon_code: String?
+    let image_url: String?
+    let video_url: String?
+    let media_type: String?
+    let schedule_type: String
+    let days_of_week: [String]
+    let start_time: String?
+    let end_time: String?
+    let valid_until: String?
+    let is_featured: Bool
+    let is_active: Bool
+}
+
+extension SupabaseManager {
+    func fetchStorePromotions() async throws -> [ScanPromotionTop] {
+        guard let sId = storeId, !sId.isEmpty else { return [] }
+        let rows: [ScanPromotionTop] = try await client
+            .from("promotions_top")
+            .select()
+            .eq("store_id", value: sId)
+            .order("created_at", ascending: false)
+            .execute()
+            .value
+        return rows
+    }
+
+    func uploadPromoMedia(data: Data, fileExtension: String, contentType: String) async throws -> String {
+        let fileName = "promo_top_\(Int(Date().timeIntervalSince1970 * 1000))_\(UUID().uuidString.prefix(6)).\(fileExtension)"
+        try await client.storage
+            .from("product-images")
+            .upload(fileName, data: data, options: FileOptions(cacheControl: "31536000", contentType: contentType))
+        let publicURL = try client.storage
+            .from("product-images")
+            .getPublicURL(path: fileName)
+        return publicURL.absoluteString
+    }
+
+    func createStorePromotion(
+        title: String,
+        description: String?,
+        discountType: String,
+        originalPrice: Double?,
+        promoPrice: Double?,
+        badge: String?,
+        terms: String,
+        claimLimitType: String,
+        couponCode: String?,
+        imageUrl: String? = nil,
+        videoUrl: String? = nil,
+        mediaType: String? = "image",
+        scheduleType: String,
+        daysOfWeek: [String],
+        startTime: String?,
+        endTime: String?,
+        validUntil: String?
+    ) async throws {
+        guard let sId = storeId, !sId.isEmpty else {
+            throw NSError(domain: "TopScan", code: 400, userInfo: [NSLocalizedDescriptionKey: "No se encontró el negocio activo."])
+        }
+
+        let existing = try await fetchStorePromotions()
+        if existing.count >= 7 {
+            throw NSError(domain: "TopScan", code: 400, userInfo: [NSLocalizedDescriptionKey: "Límite máximo de 7 promociones alcanzado para este negocio."])
+        }
+
+        let limitNotice = claimLimitType == "once_per_client"
+            ? "Límite: 1 cupón por cliente."
+            : "Canje ilimitado: 1 cupón por visita."
+        let cleanTerms = terms
+            .replacingOccurrences(of: "Límite: 1 cupón por cliente.", with: "")
+            .replacingOccurrences(of: "Canje ilimitado: 1 cupón por visita.", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let computedTerms = cleanTerms.isEmpty ? limitNotice : "\(cleanTerms) • \(limitNotice)"
+
+        let payload = CreateScanPromotionPayload(
+            store_id: sId,
+            title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+            description: description?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? description?.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
+            discount_type: discountType,
+            original_price: originalPrice,
+            promo_price: promoPrice,
+            badge: badge?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? badge?.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
+            terms: computedTerms,
+            coupon_code: couponCode?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased().isEmpty == false ? couponCode?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() : nil,
+            image_url: imageUrl,
+            video_url: videoUrl,
+            media_type: mediaType,
+            schedule_type: scheduleType,
+            days_of_week: (scheduleType == "days_of_week" || scheduleType == "hours") ? daysOfWeek : [],
+            start_time: scheduleType == "hours" ? startTime : nil,
+            end_time: scheduleType == "hours" ? endTime : nil,
+            valid_until: validUntil,
+            is_featured: false,
+            is_active: true
+        )
+
+        try await client
+            .from("promotions_top")
+            .insert(payload)
+            .execute()
+    }
+
+    func updateStorePromotion(
+        id: String,
+        title: String,
+        description: String?,
+        discountType: String,
+        originalPrice: Double?,
+        promoPrice: Double?,
+        badge: String?,
+        terms: String,
+        claimLimitType: String,
+        couponCode: String?,
+        imageUrl: String? = nil,
+        videoUrl: String? = nil,
+        mediaType: String? = "image",
+        scheduleType: String,
+        daysOfWeek: [String],
+        startTime: String?,
+        endTime: String?,
+        validUntil: String?
+    ) async throws {
+        guard let sId = storeId, !sId.isEmpty else { return }
+
+        let limitNotice = claimLimitType == "once_per_client"
+            ? "Límite: 1 cupón por cliente."
+            : "Canje ilimitado: 1 cupón por visita."
+        let cleanTerms = terms
+            .replacingOccurrences(of: "Límite: 1 cupón por cliente.", with: "")
+            .replacingOccurrences(of: "Canje ilimitado: 1 cupón por visita.", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let computedTerms = cleanTerms.isEmpty ? limitNotice : "\(cleanTerms) • \(limitNotice)"
+
+        let payload = CreateScanPromotionPayload(
+            store_id: sId,
+            title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+            description: description?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? description?.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
+            discount_type: discountType,
+            original_price: originalPrice,
+            promo_price: promoPrice,
+            badge: badge?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? badge?.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
+            terms: computedTerms,
+            coupon_code: couponCode?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased().isEmpty == false ? couponCode?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() : nil,
+            image_url: imageUrl,
+            video_url: videoUrl,
+            media_type: mediaType,
+            schedule_type: scheduleType,
+            days_of_week: (scheduleType == "days_of_week" || scheduleType == "hours") ? daysOfWeek : [],
+            start_time: scheduleType == "hours" ? startTime : nil,
+            end_time: scheduleType == "hours" ? endTime : nil,
+            valid_until: validUntil,
+            is_featured: false,
+            is_active: true
+        )
+
+        try await client
+            .from("promotions_top")
+            .update(payload)
+            .eq("id", value: id)
+            .execute()
+    }
+
+    func togglePromotionActive(id: String, isActive: Bool) async throws {
+        try await client
+            .from("promotions_top")
+            .update(["is_active": isActive])
+            .eq("id", value: id)
+            .execute()
+    }
+
+    func deletePromotion(id: String) async throws {
+        try await client
+            .from("promotions_top")
+            .delete()
+            .eq("id", value: id)
+            .execute()
+    }
+}
